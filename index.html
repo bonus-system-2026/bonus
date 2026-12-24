@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bonus Calculator</title>
+<meta name="claude:search" content="Sales incentive bonus calculator: upload an achievement report, edit the calculation rules and weights, and see each employee’s bonus and breakdown.">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f6f6;--card:#fff;--ink:#102a2c;--mute:#52696b;--line:#cfdcdc;--acc:#0b6e69;--in:#fff6d6;--bad:#a32d2d;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1b1c;--card:#152627;--ink:#e4efee;--mute:#9bb4b4;--line:#2b4244;--acc:#4cc3b8;--in:#33301c;--bad:#ff9b9b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0e1b1c;--card:#152627;--ink:#e4efee;--mute:#9bb4b4;--line:#2b4244;--acc:#4cc3b8;--in:#33301c;--bad:#ff9b9b;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Cairo,Tahoma,sans-serif}
+nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--acc);padding-top:8px;margin-top:8px}nav button{background:none;color:var(--ink);white-space:nowrap;border-radius:8px 8px 0 0}nav button[aria-current=true]{background:var(--acc);color:var(--card)}
+main{max-width:1000px;margin:auto;padding:16px}h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:14px}
+.x{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:start;white-space:nowrap}th{color:var(--mute);font-size:13px}
+input,select,button{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:3px 8px;background:var(--in)}
+input[type=number]{width:90px}button{background:var(--acc);color:var(--card);border:0;cursor:pointer;padding:6px 14px}
+button.q{background:none;color:var(--acc);text-decoration:underline;padding:2px}.bad{color:var(--bad)}p{color:var(--mute);margin:4px 0}
+#sum{font-size:22px;font-weight:800;color:var(--acc)}label{display:inline-flex;gap:6px;align-items:center;margin:4px 16px 4px 0}
+</style></head><body><main>
+<h1>Bonus Calculator</h1>
+<p>Upload the sales sheet, adjust the rules, and the bonus is calculated automatically. The file is read on your device.</p>
+<nav><button data-go="home" aria-current="true">Home</button><button data-go="gen">Period settings</button><button data-go="rules">Calculation rules</button><button data-go="prod">Product weights</button><button data-go="reports">Saved reports</button></nav>
+<section data-tab="home"><h2>Sales sheet</h2><input type="file" id="file" accept=".xlsx,.xls">
+<label>Column to calculate on <select id="grp"></select></label><p id="msg">No file yet.</p></section>
+<section data-tab="reports" hidden><h2>Saved reports</h2><p>Every Export Excel saves the report here, in this browser only.</p><p id="rm"></p><div class="x"><table id="rp"></table></div></section>
+<section data-tab="gen" hidden><h2>Period settings</h2><div id="gen"></div></section>
+<section data-tab="rules" hidden><h2>Calculation rules</h2><p>Each title you add appears as a column with its own rules. Then select it next to the employee in the results.</p><label>New title <input id="tn"></label><button id="addt">Add title</button><p id="tm" class="bad"></p><div class="x"><table id="lv"></table></div></section>
+<section data-tab="rules" hidden><h2>Shortage products</h2><p>Shortage product: if the employee achievement is below (threshold % × overall product achievement), the bonus is zero with no deduction. Otherwise it is the item share × achievement, capped at the overall achievement.</p><div id="sm"></div><div class="x"><table id="sh"></table></div><label>Product name <input id="sn" list="names"></label><label>Overall achievement % <input id="sv" type="number" step="any"></label><button id="adds">Add shortage product</button></section>
+<section data-tab="prod" hidden><h2>Product weights</h2><p>Products not listed here are not counted. The product share is split across the products in the sheet by weight.</p><div class="x"><table id="pr"></table></div><label>Product name <input id="pn" list="names"></label><datalist id="names"></datalist><label>Weight <input id="pw" type="number" step="any" min="0"></label><button id="add">Add product</button><p id="pm" class="bad"></p></section>
+<section data-tab="home"><h2>Results</h2><div id="sum"></div><button id="exp" hidden>Export Excel</button><p id="em"></p><div class="x"><table id="res"></table></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=n=>n.toLocaleString('en',{maximumFractionDigits:3});
+const L=['MRP','SV','BUM'];
+const F=[['base','Annual bonus target'],['min','Qualification threshold %'],['at','Payout at threshold %'],['acc','Multiplier above threshold'],['cap','Cap threshold %'],['max','Payout at cap %'],['prod','Products share %'],['val','Total value share %'],['ex','Appraisal / area share %'],['exmin','Minimum appraisal to pay %'],['pen','Deduct below threshold (1 = yes)']];
+const lv=(b,p,e,m)=>({base:b,min:95,at:90,acc:2,cap:125,max:150,prod:p,val:30,ex:e,exmin:m,pen:1});
+let R={months:1,year:2026,day:10,floor:1,lv:{MRP:lv(30000,70,0,0),SV:lv(51680,60,10,50),BUM:lv(57000,50,20,0)},
+pr:[['Clopex',1,1],['Atoreza 10/10',1.5,1],['Atoreza 10/20',1.5,1],['Carfalon retail Brand',1,1],['Atoreza 40/80 Brand',1.5,1],['Atoreza UPA Brand',.75,1],['Apixaguard Brand',.25,0],['Coaguloban 60 mg',.75,1],['Glaptivia UPA Brand',.75,1],['Glaptivia retail Brand',1,1]],own:{}};
+try{const s=JSON.parse(localStorage.getItem('rules'));if(s&&s.lv)R=s}catch(e){}
+(R.titles||[]).forEach(([n,b])=>{if(n&&!R.lv[n])R.lv[n]={...R.lv.MRP,base:b}});delete R.titles;
+R.short??=[];R.smin??=95;
+const save=()=>{try{localStorage.setItem('rules',JSON.stringify(R))}catch(e){}};
+let sheets=[],E=[],out=[],open=null,BUF=null,FN='bonus';
+const norm=s=>String(s??'').trim().toLowerCase().replace(/\s+/g,' ');
+function load(wb){sheets=[];wb.SheetNames.forEach((n,i)=>{if(wb.Workbook?.Sheets?.[i]?.Hidden)return;
+const a=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null});
+const h=a.findIndex(r=>r.includes('Code')&&r.includes('S. Value'));if(h<0)return;
+const g=[];a[h].forEach((v,c)=>{if(v==='S. Value'){let t='';for(let j=c;j>=0&&!t;j--)t=a[h-1]?.[j]||'';g.push({c,t:String(t).trim()||'Group '+(g.length+1)})}});
+sheets.push({a,h,g,n,o:XLSX.utils.decode_range(wb.Sheets[n]['!ref']).s})});
+const names=[...new Set(sheets.flatMap(s=>s.g.map(g=>g.t)))];
+$('grp').innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('');
+$('grp').value=names.filter(n=>/total/i.test(n)).pop()||names[0]||'';parse()}
+function parse(){E=[];open=null;const want=$('grp').value;
+const mon=/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i,nm=Math.max(0,...sheets.map(s=>s.g.filter(g=>mon.test(g.t)).length));
+if(nm>1){if(/^total$/i.test(want))R.months=nm;else if(mon.test(want))R.months=1;save();rules()}
+for(const {a,h,g,n:sn,o} of sheets){const G=g.find(x=>x.t===want);if(!G)continue;const H=a[h],code=H.indexOf('Code'),name=H.indexOf('MD Name');let cur=null;
+const nums=r=>({s:+r[G.c]||0,t:+r[G.c+1]||0,a:typeof r[G.c+2]==='number'?r[G.c+2]:null});
+const start=E.length;let tc=-1;for(const row of a.slice(0,h+1))row?.forEach((v,c)=>{if(String(v??'').trim()==='Total'&&c>Math.max(...g.map(x=>x.c))+2)tc=c});
+const pa=H.findIndex(v=>/^P\s*\.\s*ach/i.test(String(v??''))),tt=H.findIndex(v=>/^total$/i.test(String(v??'').trim()));
+const flags={};for(const r of a.slice(h+1))if(r[1]&&/shortage|نواقص/i.test(String(r[name]??'')))flags[norm(r[1])]=String(r[1]).trim();
+for(const k in flags){for(const row of a.slice(0,h)){const i=row.findIndex(v=>norm(v)===k);if(i>=0&&typeof row[i+1]==='number'){const it=R.short.find(x=>norm(x[0])===k),v=+(row[i+1]*100).toFixed(4);if(it)it[1]=v;else R.short.push([flags[k],v]);break}}}
+for(const r of a.slice(h+1)){const k=String(r[0]??'').trim();
+if(k&&r[code]!=null&&r[name]){cur={sn,pcol:o.c+G.c+3,row:a.indexOf(r)+o.r+1,h:h+o.r+1,lv:k==='T'?'MRP':k==='D'?'SV':'BUM',code:r[code],name:r[name],tot:nums(r),p:{},hire:null,left:null};if(tc>=0){cur.sb=+r[tc+1]||0;cur.st=+r[tc]||0;cur.sev=cur.lv==='MRP'?null:+r[tc+2]||0}if(pa>0&&tt>0){cur.sb=typeof r[tt]==='number'?+r[pa-1]||0:0;cur.st=+r[tt]||0;cur.sev=cur.lv==='MRP'?null:+r[tt+1]||0}E.push(cur)}
+else if(cur&&r[1]){if(String(r[1]).includes('(')){cur=null;continue}
+const d=String(r[name]??'').match(/\d{4}-\d\d-\d\d/g);if(d&&!cur.hire){cur.hire=d[0];cur.left=d[1]||null}
+const key=norm(r[1]);if(!cur.p[key])cur.p[key]={...nums(r),n:String(r[1]).trim(),row:a.indexOf(r)+o.r+1,w:pa>0?+r[pa-1]||0:null}}}
+if(!E.slice(start).some(e=>e.sb>1000))E.slice(start).forEach(e=>{delete e.sb;delete e.sev})}
+E=E.filter(e=>e.tot.t>0);
+$('names').innerHTML=[...new Set(E.flatMap(e=>Object.values(e.p).map(x=>x.n)))].map(n=>`<option value="${esc(n)}">`).join('');
+save();rules();
+$('msg').textContent=E.length?`Loaded ${E.length} employees with a target. Check "Number of months in period".`:'No employees found. The sheet needs the columns Code, MD Name, S. Value and T. Value.';calc()}
+function months(e){const P=+R.months;if(e.left){const end=new Date(Date.UTC(R.year,P,0)).toISOString().slice(0,10);if(e.left<=end)return 0}
+if(!e.hire)return P;const [y,m,d]=e.hire.split('-').map(Number);const start=y<R.year?1:(y-R.year)*12+m+(d>R.day?1:0);return Math.max(0,P-start+1)}
+function pay(share,a,c,pen){const min=c.min/100;if(a<min)return pen&&+c.pen?share*(a-min):0;return a>=c.cap/100?share*c.max/100:share*c.at/100+share*(a-min)*c.acc}
+const ach=x=>x.a??(x.t?Math.round(x.s/x.t*1e4)/1e4:0);
+function calc(){out=E.map(e=>{const k=e.lv+'-'+e.code,o=R.own[k]||{},c=R.lv[o.title]||R.lv[e.lv],sb=o.title?null:e.sb??null,m=o.m??(sb!=null?12:months(e)),base=o.base??sb??c.base,pool=base*m/12;
+const ps=Object.values(e.p).some(x=>x.w>0)?Object.values(e.p).filter(x=>x.w>0).map(x=>[x.n,x.w,R.pr.find(p=>norm(p[0])===norm(x.n))?.[2]??1]):R.pr.filter(p=>e.p[norm(p[0])]),W=ps.reduce((s,p)=>s+ +p[1],0)||1;
+const lines=ps.map(p=>{const x=e.p[norm(p[0])],sh=pool*c.prod/100*p[1]/W;const st=R.short.find(z=>norm(z[0])===norm(p[0])),a=ach(x);let b=pay(sh,a,c,p[2]);if(st){const nat=st[1]/100;b=a+1e-9<nat*R.smin/100?0:sh*Math.min(a,nat)}return{...x,row:x.row,n:p[0]+(st?' (shortage)':''),ach:a,sh,b,pct:c.prod,w:+p[1],W,pen:+p[2]&&+c.pen,nat:st?st[1]/100:null}});
+const vs=pool*c.val/100,v={n:'Total value',...e.tot,ach:ach(e.tot),sh:vs,b:pay(vs,ach(e.tot),c,1),pct:c.val,w:1,W:1,pen:+c.pen,nat:null};lines.push(v);
+const ev=o.ev??(e.sev!=null?+(e.sev*100).toFixed(4):0),extra=ev>=c.exmin?pool*c.ex/100*ev/100:0;
+const raw=lines.reduce((s,l)=>s+l.b,0)+extra;
+return{e,c,k,m,base,ev,extra,lines,raw,total:+R.floor?Math.max(0,raw):raw,pb:raw-v.b-extra,vb:v.b}});draw()}
+const num=(v,a)=>`<input type="number" step="any" value="${esc(v)}" ${a}>`;
+function draw(){const cm=out.filter(r=>r.e.sb!=null);$('sum').textContent=out.length?'Total: '+fmt(out.reduce((s,r)=>s+r.total,0))+' EGP'+(cm.length?' (matching the sheet total: '+cm.filter(r=>Math.abs(r.total-r.e.st)<=2).length+' of '+cm.length+')':''):'';
+$('res').innerHTML=out.length?'<tr><th>Code</th><th>Name</th><th>Level</th><th>Title</th><th>Achievement</th><th>Bonus target</th><th>Months</th><th>Appraisal %</th><th>Bonus</th></tr>'+out.map((r,i)=>`<tr><td>${esc(r.e.code)}</td><td><button class="q" data-open="${i}">${esc(r.e.name)}</button></td><td>${r.e.lv}</td><td><select data-k="${esc(r.k)}" data-f="title">${Object.keys(R.lv).map(t=>`<option ${(R.own[r.k]?.title||r.e.lv)===t?'selected':''}>${esc(t)}</option>`).join('')}</select></td><td>${(ach(r.e.tot)*100).toFixed(1)}%</td><td>${num(r.base,`data-k="${esc(r.k)}" data-f="base"`)}</td><td>${num(r.m,`data-k="${esc(r.k)}" data-f="m"`)}</td><td>${r.c.ex>0?num(r.ev,`data-k="${esc(r.k)}" data-f="ev"`):''}</td><td class="${r.raw<0?'bad':''}"><b>${fmt(r.total)}</b></td></tr>`+(open===i?`<tr><td colspan="9"><table><tr><th>Item</th><th>Sales</th><th>Target</th><th>Achievement</th><th>Item share</th><th>Bonus</th></tr>${r.lines.map(l=>`<tr><td>${esc(l.n)}</td><td>${fmt(l.s)}</td><td>${fmt(l.t)}</td><td>${(l.ach*100).toFixed(1)}%</td><td>${fmt(l.sh)}</td><td class="${l.b<0?'bad':''}">${fmt(l.b)}</td></tr>`).join('')}${r.extra?`<tr><td colspan="5">Appraisal / area</td><td>${fmt(r.extra)}</td></tr>`:''}</table></td></tr>`:'')).join(''):''}
+function rules(){const cols=Object.keys(R.lv);
+$('sm').innerHTML=`<label>Threshold as % of overall achievement ${num(R.smin,'data-g="smin"')}</label>`;
+$('sh').innerHTML='<tr><th>Product</th><th>Overall achievement %</th><th></th></tr>'+R.short.map((z,i)=>`<tr><td>${esc(z[0])}</td><td>${num(z[1],`data-s="${i}"`)}</td><td><button class="q" data-sr="${i}">Delete</button></td></tr>`).join('');
+$('gen').innerHTML=[['months','Months in period (from January)'],['year','Year'],['day','Hired after this day: month not counted'],['floor','Negative total counts as zero (1 = yes)']].map(([f,t])=>`<label>${t}${num(R[f],`data-g="${f}"`)}</label>`).join('');
+$('lv').innerHTML='<tr><th>Rule</th>'+cols.map(l=>`<th>${esc(l)}${L.includes(l)?'':` <button class="q" data-del="${esc(l)}">Delete</button>`}</th>`).join('')+'</tr>'+F.map(([f,t])=>`<tr><td>${t}</td>${cols.map(l=>`<td>${num(R.lv[l][f],`data-l="${esc(l)}" data-f="${f}"`)}</td>`).join('')}</tr>`).join('');
+$('pr').innerHTML='<tr><th>Product (same name as in the sheet)</th><th>Weight</th><th>Deduct below threshold (1 = yes)</th><th></th></tr>'+R.pr.map((p,i)=>`<tr><td><input value="${esc(p[0])}" data-p="${i}" data-j="0"></td><td>${num(p[1],`data-p="${i}" data-j="1"`)}</td><td>${num(p[2],`data-p="${i}" data-j="2"`)}</td><td><button class="q" data-rm="${i}">Delete</button></td></tr>`).join('')}
+document.addEventListener('change',ev=>{const t=ev.target,d=t.dataset,v=+t.value;
+if(t.id==='file'){const f=t.files[0];if(f){const y=f.name.match(/20\d\d/);if(y)R.year=+y[0];f.arrayBuffer().then(b=>{BUF=b;FN=f.name.replace(/\.xlsx?$/i,'');load(XLSX.read(b))}).catch(()=>$('msg').textContent='The file could not be opened. Save it as xlsx and upload it again.')}return}
+if(t.id==='grp')return parse();
+if(t.id==='tn')return;
+if(d.f==='title'){R.own[d.k]??={};R.own[d.k].title=d.k.startsWith(t.value+'-')?'':t.value;delete R.own[d.k].base}
+else if(d.s)R.short[d.s][1]=v;else if(d.g)R[d.g]=v;else if(d.l)R.lv[d.l][d.f]=v;else if(d.p)R.pr[d.p][d.j]=d.j==='0'?t.value:v;
+else if(d.k){R.own[d.k]??={};if(t.value==='')delete R.own[d.k][d.f];else R.own[d.k][d.f]=v}
+save();calc()});
+document.addEventListener('click',ev=>{const o=ev.target.dataset?.open;if(o!=null){open=open===+o?null:+o;draw()}});
+$('addt').onclick=()=>{const n=$('tn').value.trim();if(!n||R.lv[n]){$('tm').textContent=n?'This title already exists.':'Enter the title name first.';return}R.lv[n]={...R.lv.MRP};$('tm').textContent='';$('tn').value='';save();rules();calc()};
+document.addEventListener('click',ev=>{const n=ev.target.dataset?.del;if(!n)return;delete R.lv[n];Object.values(R.own).forEach(o=>{if(o.title===n)delete o.title});save();rules();calc()});
+$('add').onclick=()=>{const n=$('pn').value.trim(),w=+$('pw').value;if(!n||!(w>0)||R.pr.some(p=>norm(p[0])===norm(n))){$('pm').textContent=!n||!(w>0)?'Enter the product name and weight.':'This product already exists. Edit its weight in the table.';return}R.pr.push([n,w,1]);$('pn').value=$('pw').value=$('pm').textContent='';save();rules();calc()};
+document.addEventListener('click',ev=>{const i=ev.target.dataset?.rm;if(i==null)return;R.pr.splice(+i,1);save();rules();calc()});
+rules();
+$('adds').onclick=()=>{const n=$('sn').value.trim(),v=+$('sv').value;if(!n||!(v>0))return;R.short.push([n,v]);$('sn').value=$('sv').value='';save();rules();calc()};
+document.addEventListener('click',ev=>{const i=ev.target.dataset?.sr;if(i==null)return;R.short.splice(+i,1);save();rules();calc()});
+document.querySelector('nav').onclick=ev=>{const g=ev.target.dataset.go;if(!g)return;document.querySelectorAll('[data-tab]').forEach(s=>s.hidden=s.dataset.tab!==g);document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.go===g))};
+function steps(){const A=[],nc=(v,f,z='#,##0.000')=>({t:'n',v,f,z}),pc=v=>+(v*100).toFixed(2)+'%';
+for(const r of out){const c=r.c,title=R.own[r.k]?.title||r.e.lv;
+A.push(['Employee',r.e.name,'Code',r.e.code,'Title',title]);
+const n=A.length+1,pool=r.base*r.m/12;
+A.push(['Bonus target',r.base,'Months',r.m,'Period bonus',nc(pool,`B${n}*D${n}/12`)]);
+A.push(['Item','Sales','Target','Achievement','Item % of bonus','Weight','Total weights','Item share','Bonus','Calculation']);
+const first=A.length+1;
+for(const l of r.lines){const i=A.length+1,min=c.min/100,cap=c.cap/100,at=c.at/100,mx=c.max/100,a=l.ach,G=`H${i}`,D=`D${i}`;let f,t;
+if(l.nat!=null){const lim=l.nat*R.smin/100;f=`IF(${D}<${lim}-0.000000001,0,${G}*MIN(${D},${l.nat}))`;t=a+1e-9<lim?`Shortage: ${pc(a)} is below the threshold ${pc(lim)} = zero`:`Shortage: item share × ${pc(Math.min(a,l.nat))}`}
+else{f=`IF(${D}<${min},${l.pen?`${G}*(${D}-${min})`:'0'},IF(${D}>=${cap},${G}*${mx},${G}*${at}+${G}*(${D}-${min})*${c.acc}))`;
+t=a<min?(l.pen?`Below ${pc(min)}: deduction = item share × (${pc(a)} - ${pc(min)})`:`Below ${pc(min)}: zero, no deduction`):a>=cap?`Cap reached: item share × ${pc(mx)}`:`Item share × (${pc(at)} + (${pc(a)} - ${pc(min)}) × ${c.acc})`}
+A.push([l.n,l.s,l.t,{t:'n',v:a,z:'0.00%'},{t:'n',v:l.pct/100,z:'0%'},l.w,l.W,nc(l.sh,`F${n}*E${i}*F${i}/G${i}`),nc(l.b,f),t])}
+const last=A.length;let sum=`SUM(I${first}:I${last})`;
+if(c.ex>0){const i=A.length+1;A.push(['Appraisal / area','','',{t:'n',v:r.ev/100,z:'0.00%'},{t:'n',v:c.ex/100,z:'0%'},'','','',nc(r.extra,`IF(D${i}<${c.exmin/100},0,F${n}*E${i}*D${i})`),`Period bonus × ${c.ex}% × appraisal % (minimum ${c.exmin}%)`]);sum=`SUM(I${first}:I${i})`}
+A.push(['Total bonus','','','','','','','',nc(r.total,+R.floor?`MAX(0,${sum})`:sum),+R.floor&&r.raw<0?'Negative result, counted as zero':''],[])}
+const ws=XLSX.utils.aoa_to_sheet(A);ws['!cols']=[26,32,14,14,18,8,13,14,14,60].map(wch=>({wch}));return ws}
+const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open('bonus-reports',1);q.onupgradeneeded=()=>q.result.createObjectStore('r',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const tx=async(mode,fn)=>{const db=await idb();return new Promise((ok,no)=>{const t=db.transaction('r',mode),q=fn(t.objectStore('r'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)})};
+let DL=null,reps=[];
+async function list(){try{reps=(await tx('readonly',s=>s.getAll())).sort((a,b)=>b.id-a.id)}catch(e){$('rm').textContent='This browser does not allow saving reports.';return}
+$('rp').innerHTML=reps.length?'<tr><th>Report</th><th>Date</th><th>Employees</th><th>Total</th><th></th></tr>'+reps.map((r,i)=>`<tr><td>${esc(r.name)}</td><td>${new Date(r.id).toLocaleString('en-GB')}</td><td>${r.count}</td><td>${fmt(r.total)}</td><td><button class="q" data-get="${i}">Download</button> <button class="q bad" data-kill="${i}">Delete</button></td></tr>`).join(''):'<tr><td>No reports yet.</td></tr>'}
+document.addEventListener('click',async ev=>{const t=ev.target,{get,kill}=t.dataset||{};
+if(get!=null){const r=reps[get];if(!DL){$('rm').textContent='Download is not available here.';return}try{await DL.save({filename:r.name,data:r.blob});$('rm').textContent='File downloaded.'}catch(e){$('rm').textContent='Download failed.'}}
+if(kill!=null){if(!t.dataset.sure){t.dataset.sure=1;t.textContent='Sure? Click again';return}try{await tx('readwrite',s=>s.delete(reps[kill].id));$('rm').textContent='Report deleted.'}catch(e){$('rm').textContent='Delete failed.'}list()}});
+list();
+async function build(){const wb=new ExcelJS.Workbook();await wb.xlsx.load(BUF);
+for(const sn of new Set(out.map(r=>r.e.sn))){const ws=wb.getWorksheet(sn),mine=out.filter(r=>r.e.sn===sn),h=mine[0].e.h;
+ws.eachRow(row=>row.eachCell(c=>{const v=c.value;if(v&&typeof v==='object'&&(v.sharedFormula||v.shareType))c.value=v.result??null}));
+const txt=c=>String(c.value?.result??c.value??'').trim();let pc=0,tc=0;
+for(let i=1;i<=h;i++)ws.getRow(i).eachCell((c,n)=>{if(!pc&&/P\s*[-.]\s*ach/i.test(txt(c)))pc=n});
+if(pc)for(let i=1;i<=h;i++)ws.getRow(i).eachCell((c,n)=>{if(n>pc&&/^total$/i.test(txt(c)))tc=n});
+const had=pc&&tc,pct=mine[0].e.pcol,round=had&&/P\s*\.\s*ach/i.test(txt(ws.getCell(h,pc)));
+if(!had){pc=pct+4;tc=pc+(mine.some(r=>r.c.ex>0)?3:2)}
+const nc=pc-3>pct?pc-3:0,dc=pc-2,sc=pc-1,vc=pc+1,xc=tc-1>vc?tc-1:0,L=n=>ws.getColumn(n).letter;
+const Y='FFFFFF00',OR='FFFFC000',RED='FFFF0000',BL='FFB4C6E7',GR='FF92D050',edge={style:'thin'};
+const put=(row,col,v,fill,fmt,color,bold)=>{const c=ws.getCell(row,col);if(v!==undefined)c.value=v;c.style={border:{top:edge,left:edge,bottom:edge,right:edge},alignment:{horizontal:'center'},font:{name:'Calibri',size:11,bold:!!bold,color:{argb:color||'FF000000'}},...(fill?{fill:{type:'pattern',pattern:'solid',fgColor:{argb:fill}}}:{}),...(fmt?{numFmt:fmt}:{})}};
+const F=(f,v)=>({formula:f,result:v});
+[[dc,'%','FFBFBFBF'],[sc,'Bonus target',Y],[pc,null,Y],[vc,null,Y],[xc,'Appraisal / area',Y],[tc,'TOTAL',RED]].forEach(([n,t,f])=>{if(!n)return;const c=ws.getCell(h,n),c0=mine[0].c;
+put(h,n,had&&txt(c)?undefined:t??(n===pc?`P . ach ${c0.prod}%`:`T. V ach ${c0.val}%`),f,null,null,true);if(!had)ws.getColumn(n).width=16});
+if(!had&&nc)ws.getColumn(nc).width=12;
+for(const r of mine){const e=r.e,c=r.c,H=e.row,min=c.min/100,pool=r.base*r.m/12;if(had&&!r.base)continue;
+const bonus=(row,a,sh,l)=>{const A=L(pct)+row,S=L(sc)+row;if(l.nat!=null){const lim=l.nat*R.smin/100;return F(`IF(${A}<${lim}-0.000000001,0,${S}*${l.pct/100}*MIN(${A},${l.nat}))`,l.b)}
+return F(`IF(${A}<${min},${l.pen?`${S}*${l.pct/100}*(${A}-${min})`:'0'},IF(${A}>=${c.cap/100},${S}*${l.pct/100}*${c.max/100},${S}*${l.pct/100}*(${c.at/100}+(${A}-${min})*${c.acc})))`,l.b)};
+const diff=(row,a)=>put(row,dc,F(`${L(pct)}${row}-${min}`,a-min),BL,'0.0%',a<min?'FFC00000':'FF006100',true);
+const v=r.lines[r.lines.length-1],prods=r.lines.slice(0,-1),rows=[];
+for(const x of Object.values(e.p)){const l=prods.find(l=>l.row===x.row);if(!l){[nc,dc,sc,pc].forEach(n=>n&&put(x.row,n,null));continue}
+rows.push(x.row);const share=pool*l.w/l.W;ws.getCell(x.row,pct).value=l.ach;
+if(nc)put(x.row,nc,l.nat,l.nat!=null?OR:null,'0.00%','FF006100',true);diff(x.row,l.ach);
+put(x.row,sc,F(`${L(sc)}$${H}*${l.w}/${l.W}`,share),null,'#,##0.00');
+put(x.row,pc,bonus(x.row,l.ach,share,l),l.nat!=null?GR:null,l.nat!=null?'#,##0.000':'#,##0.00',l.b<0?'FFC00000':null,true)}
+ws.getCell(H,pct).value=v.ach;if(nc)put(H,nc,null);diff(H,v.ach);
+put(H,sc,F(`${r.base}*${r.m}/12`,pool),OR,'#,##0.00');
+put(H,pc,rows.length?F(rows.map(n=>L(pc)+n).join('+'),r.pb):0,OR,'#,##0.00');
+put(H,vc,bonus(H,v.ach,pool,v),OR,'#,##0.00');
+if(xc)put(H,xc,c.ex>0?F(`IF(${r.ev/100}<${c.exmin/100},0,${L(sc)}${H}*${c.ex/100}*${r.ev/100})`,r.extra):null,OR,'#,##0.00');
+let sum=[pc,vc,xc].filter(Boolean).map(n=>L(n)+H).join('+'),tot=r.total;
+if(+R.floor)sum=`MAX(0,${sum})`;if(round){sum=`ROUND(${sum},0)`;tot=Math.round(tot)}
+put(H,tc,F(sum,tot),RED,'0.00')}}
+const src=steps(),st=wb.addWorksheet('Calculation',{views:[{rightToLeft:false}]});
+for(const k in src){if(k[0]==='!')continue;const x=src[k],c=st.getCell(k);c.value=x.f?{formula:x.f,result:x.v}:x.v;if(x.z)c.numFmt=x.z}
+src['!cols'].forEach((w,i)=>st.getColumn(i+1).width=w.wch);
+wb.calcProperties.fullCalcOnLoad=true;return wb.xlsx.writeBuffer()}
+(window.claude?.use?window.claude.use('downloads'):Promise.resolve({save:async({filename,data})=>{const l=document.createElement('a');l.href=URL.createObjectURL(data);l.download=filename;document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(l.href),10000)}})).then(dl=>{if(!dl)return;DL=dl;$('exp').hidden=false;$('exp').onclick=async()=>{if(!out.length){$('em').textContent='Upload a sheet first.';return}
+$('em').textContent='Preparing the file...';
+try{const data=new Blob([await build()]),filename=FN+'-bonus.xlsx';let kept=true;try{await tx('readwrite',s=>s.put({id:Date.now(),name:filename,count:out.length,total:out.reduce((s,r)=>s+r.total,0),blob:data}));list()}catch(e){kept=false}await dl.save({filename,data});$('em').textContent=kept?'File downloaded and saved in Saved reports.':'File downloaded, but it could not be saved in Saved reports.'}catch(e){$('em').textContent='Export failed: '+(e.message||e.code||'try again')}}});
+</script></body></html>
